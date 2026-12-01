@@ -1,0 +1,106 @@
+name: Update TODO README
+
+on:
+  push:
+    paths:
+      - '.github/workflows/update-todo-readme.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  update-readme:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+
+      - name: Apply verified TODO transformation
+        run: |
+          python3 - <<'PY'
+          import re
+          import hashlib
+
+          path = 'README.md'
+          text = open(path, encoding='utf-8').read()
+          pattern = re.compile(r'^- \[ \] \*\*(.+?):(\d+)\*\* - (.*)$', re.M)
+
+          def transform(file_path, line):
+              if file_path == 'luffy/deepscaler/utils.py':
+                  if 45 <= line <= 49:
+                      return None
+                  if 50 <= line <= 52:
+                      return line - 5
+                  if 88 <= line <= 95:
+                      return line + 19
+              if file_path == 'luffy/verl/verl/protocol.py':
+                  if line in (114, 115, 116, 131, 132, 134):
+                      return None
+                  mapping = {
+                      117: 114,
+                      118: 115,
+                      133: 136,
+                      135: 137,
+                      156: 169,
+                      252: 265,
+                      338: 351,
+                  }
+                  return mapping.get(line, line)
+              return line
+
+          start = text.index('### 📝 Complete TODO List')
+          end = text.index('## 🤝 Contributing')
+          head = text[:start]
+          tail = text[end:]
+
+          rows = []
+          for entry in text[start:end].splitlines():
+              match = pattern.match(entry)
+              if not match:
+                  continue
+              file_path = match.group(1)
+              line = int(match.group(2))
+              todo = match.group(3)
+              new_line = transform(file_path, line)
+              if new_line is not None:
+                  rows.append((file_path, new_line, todo))
+
+          rows.sort(key=lambda row: (row[0], row[1]))
+          section = (
+              '### 📝 Complete TODO List\n\n'
+              + '\n'.join(
+                  f'- [ ] **{file_path}:{line}** - {todo}'
+                  for file_path, line, todo in rows
+              )
+              + '\n\n'
+          )
+          result = head + section + tail
+          data = result.encode('utf-8')
+          blob_sha = hashlib.sha1(
+              b'blob ' + str(len(data)).encode() + b'\0' + data
+          ).hexdigest()
+
+          print('entries:', len(rows))
+          print('bytes:', len(data))
+          print('blob sha:', blob_sha)
+
+          assert len(rows) == 215, len(rows)
+          assert len(data) == 27046, len(data)
+          assert blob_sha == '2d0e63fbb656bd00df4a9528b41bc09c1a925ddf', blob_sha
+
+          with open(path, 'w', encoding='utf-8', newline='') as handle:
+              handle.write(result)
+          PY
+
+      - name: Commit and push README
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          if git diff --cached --quiet; then
+            echo "README already up to date"
+          else
+            git commit -m "docs: update complete TODO list"
+            git push origin HEAD:dev
+          fi
